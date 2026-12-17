@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net462</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <OutputPath>../../bin/$(Configuration)/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="QuickLook.Common" Version="4.6.0" ExcludeAssets="runtime" />
+    <Reference Include="Microsoft.CSharp" />
+    <Compile Include="../PdlFormat.cs" />
+    <None Update="*.config" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

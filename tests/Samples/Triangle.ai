@@ -1,0 +1,30 @@
+%!PS-Adobe-3.0 EPSF-3.0
+%%Creator: Adobe Illustrator(TM) 3.2
+%%Title: (Triangle)
+%%BoundingBox: -25 805 155 925
+%%DocumentSuppliedResources: procset Adobe_Illustrator_AI3 1.0 1
+%AI3_ColorUsage: Color
+%%EndComments
+%%BeginProlog
+%%BeginResource: procset Adobe_Illustrator_AI3 1.0 1
+/Adobe_Illustrator_AI3 8 dict dup begin
+/initialize { Adobe_Illustrator_AI3 begin } bind def
+/terminate { end } bind def
+/m { moveto } bind def
+/l { lineto } bind def
+/k { setcmykcolor } bind def
+/f { closepath fill } bind def
+end def
+%%EndResource
+%%EndProlog
+%%BeginSetup
+Adobe_Illustrator_AI3 /initialize get exec
+%%EndSetup
+0.88 0.40 0.00 0.08 k
+-25 805 m
+155 805 l
+65 925 l
+f
+%%Trailer
+Adobe_Illustrator_AI3 /terminate get exec
+%%EOF

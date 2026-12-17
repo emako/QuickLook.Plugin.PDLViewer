@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <ShouldIncludeNativeSkiaSharp>false</ShouldIncludeNativeSkiaSharp>
+    <OutputPath>../../bin/$(Configuration)/Renderer/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../PdlFormat.cs" />
+    <PackageReference Include="Ghostscript.NET" Version="1.3.8" />
+    <!-- Only the multi-language GhostPDL interpreter is needed. The package's
+         default targets copy both interpreters twice on .NET Framework. -->
+    <PackageReference Include="Ghostscript.NativeAssets" Version="10.8.2"
+                      GeneratePathProperty="true" ExcludeAssets="all" />
+    <Content Include="$(PkgGhostscript_NativeAssets)/runtimes/win-x64/native/gpdldll64.dll"
+             Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
