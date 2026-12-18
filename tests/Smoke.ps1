@@ -1,5 +1,5 @@
 param(
-    [string]$QuickLookPath = "$PSScriptRoot\..\..\QuickLook\Build\Debug",
+    [string]$QuickLookPath,
     [string]$PluginPath = "$PSScriptRoot\..\bin\Release"
 )
 
@@ -7,13 +7,15 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
 $app = [Windows.Application]::new()
-$app.Resources['SegoeFluent'] = [Windows.Media.FontFamily]::new('Segoe Fluent Icons')
-$app.Resources['SegoeMDL2'] = [Windows.Media.FontFamily]::new('Segoe MDL2 Assets')
 [Threading.SynchronizationContext]::SetSynchronizationContext([Windows.Threading.DispatcherSynchronizationContext]::new())
 
+if (!$QuickLookPath) {
+    $assets = Get-Content -Raw "$PSScriptRoot\..\src\QuickLook.Plugin.PDLViewer\obj\project.assets.json" | ConvertFrom-Json
+    $common = $assets.libraries.PSObject.Properties | Where-Object { $_.Name -like 'QuickLook.Common/*' }
+    $QuickLookPath = Join-Path $assets.project.restore.packagesPath "$($common.Value.path)\lib\net462"
+}
 $ql = (Resolve-Path -LiteralPath $QuickLookPath).Path
 [void][Reflection.Assembly]::LoadFrom("$ql\QuickLook.Common.dll")
-[void][Reflection.Assembly]::LoadFrom("$ql\QuickLook.Plugin\QuickLook.Plugin.ImageViewer\QuickLook.Plugin.ImageViewer.dll")
 [void][Reflection.Assembly]::LoadFrom((Resolve-Path "$PluginPath\QuickLook.Plugin.PDLViewer.dll").Path)
 
 $plugin = [QuickLook.Plugin.PDLViewer.Plugin]::new()
@@ -51,12 +53,24 @@ function Open-TestPreview([string]$Path, [int]$Pages = 1) {
 }
 
 function Get-PreviewPixel([double]$X, [double]$Y) {
-    $source = $context.ViewerContent.FindName('pagePanel').Source
-    $bitmap = [Windows.Media.Imaging.FormatConvertedBitmap]::new($source, [Windows.Media.PixelFormats]::Bgra32, $null, 0)
+    $view = $context.ViewerContent
+    $panel = $view.FindName('pagePanel')
+    $view.UpdateLayout()
+    $bitmap = [Windows.Media.Imaging.RenderTargetBitmap]::new(
+        $view.ActualWidth, $view.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+    $bitmap.Render($view)
     $pixel = [byte[]]::new(4)
-    $rect = [Windows.Int32Rect]::new($bitmap.PixelWidth * $X, $bitmap.PixelHeight * $Y, 1, 1)
+    $point = $panel.TranslatePoint([Windows.Point]::new($panel.ActualWidth * $X, $panel.ActualHeight * $Y), $view)
+    $rect = [Windows.Int32Rect]::new($point.X, $point.Y, 1, 1)
     $bitmap.CopyPixels($rect, $pixel, 4, 0)
+    if (!$pixel[3]) { throw "Expected page content at $point" }
     return [Windows.Media.Color]::FromRgb($pixel[2], $pixel[1], $pixel[0])
+}
+
+function Send-PreviewWheel([int]$Delta) {
+    $event = [Windows.Input.MouseWheelEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice, 0, $Delta)
+    $event.RoutedEvent = [Windows.UIElement]::MouseWheelEvent
+    $context.ViewerContent.FindName('pagePanel').RaiseEvent($event)
 }
 
 function Wait-ForResolution([int]$Width) {
@@ -88,13 +102,17 @@ try {
     $size = $context.ViewerContent.FindName('pagePanel').Source
     if ($size.Width -ne 240 -or $size.Height -ne 160) { throw "Incorrect artboard bounds $size" }
     $center = Get-PreviewPixel 0.5 0.5
-    if ($center.B -le $center.R -or (Get-PreviewPixel 0.05 0.05).R -lt 245) { throw 'Incorrect AI rendering' }
+    if ($center.B -le $center.R -or (Get-PreviewPixel 0.05 0.1).R -lt 245) { throw 'Incorrect AI rendering' }
 
     $panel = $context.ViewerContent.FindName('pagePanel')
     Wait-ForResolution 480
-    $panel.Zoom(5.0)
+    if ($panel.ZoomFactor -ne 2) { throw 'Incorrect initial fit' }
+    $panel.Zoom(5.0, [Windows.Point]::new(120, 180))
     Wait-ForResolution 1200
     if ([Math]::Abs($panel.Source.Width - 240) -gt 1) { throw 'Zoom changed the logical artboard size' }
+    if ((Get-PreviewPixel 0.1 0.5).R -lt 245 -or (Get-PreviewPixel 0.4 0.5).R -gt 100) {
+        throw 'Zoom or refinement moved the artwork away from the pointer'
+    }
 
     $artwork = [IO.File]::ReadAllText("$PSScriptRoot\Samples\Triangle.ai")
     $legacy = $artwork.Replace(' EPSF-3.0', '')
@@ -117,12 +135,20 @@ try {
     $pages = "$folder\$([char]0x56fe) 100%.PS"
     Copy-Item -LiteralPath "$PSScriptRoot\Samples\TwoPages.ps" -Destination $pages
     Open-TestPreview $pages 2
-    if ((Get-PreviewPixel 0.5 0.5).G -gt 30) { throw 'Missing red first page' }
-    $context.ViewerContent.CurrentPage = 1
-    $context.ViewerContent.CurrentPage = 0
+    $first = Get-PreviewPixel 0.5 0.5
+    if ($first.R -lt 245 -or $first.G -gt 30) { throw 'Missing red first page' }
+    $panel = $context.ViewerContent.FindName('pagePanel')
+    $panel.Zoom(3.0, [Windows.Point]::new(165, 180))
+    Send-PreviewWheel -480
+    if ($context.ViewerContent.CurrentPage -ne 0) { throw 'Wheel skipped a zoomed page' }
+    Send-PreviewWheel -120
+    if ($context.ViewerContent.CurrentPage -ne 1 -or $panel.ZoomFactor -ne 1.5) { throw 'Wheel did not advance and fit' }
+    Send-PreviewWheel 120
+    if ($context.ViewerContent.CurrentPage -ne 0) { throw 'Wheel did not return to the first page' }
     $context.ViewerContent.CurrentPage = 1
     Wait-ForResolution 240
-    if ((Get-PreviewPixel 0.5 0.5).R -gt 30 -or !$context.Title.StartsWith('2 / 2')) { throw 'Paging failed' }
+    $second = Get-PreviewPixel 0.5 0.5
+    if ($second.G -lt 245 -or $second.R -gt 30 -or !$context.Title.StartsWith('2 / 2')) { throw 'Paging failed' }
 
     # Exceed the full-page preview cache. The final page must refine from its thumbnail.
     [IO.File]::WriteAllText("$folder\many.ps", @'
@@ -149,9 +175,9 @@ try {
     Wait-ForResolution 480
     if (!$context.Title.EndsWith('Triangle.ai')) { throw 'A cancelled preview replaced the current title' }
     if (Get-ChildItem -LiteralPath $folder -Filter 'QuickLook.PDL-*') { throw 'Leaked a render directory' }
-    if ([AppDomain]::CurrentDomain.GetAssemblies().GetName().Name -contains 'QuickLook.Plugin.PDFViewer') {
-        throw 'Unexpected dependency on PDFViewer'
-    }
+    $others = [AppDomain]::CurrentDomain.GetAssemblies().GetName().Name |
+        Where-Object { $_ -like 'QuickLook.Plugin.*' -and $_ -ne 'QuickLook.Plugin.PDLViewer' }
+    if ($others) { throw "Unexpected QuickLook plugins loaded: $others" }
     Write-Output 'Passed detection, direct rendering, zoom, AI bounds and pixels, paging, printer job, error and cancellation tests.'
 }
 finally {

@@ -69,7 +69,7 @@ public sealed class Plugin : IViewer
             Trace.WriteLine(e);
             _viewer?.Dispose();
             _viewer = null;
-            var key = e is TimeoutException ? "Timeout" : e is TypeLoadException ? "MissingViewer" : "RenderFailed";
+            var key = e is TimeoutException ? "Timeout" : "RenderFailed";
             context.ViewerContent = new TextBlock
             {
                 Text = TranslationHelper.Get(key, file: Path.Combine(PluginDirectory, "Translations.config")),

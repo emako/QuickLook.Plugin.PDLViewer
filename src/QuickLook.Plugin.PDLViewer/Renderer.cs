@@ -94,7 +94,7 @@ internal static class Renderer
             if (pixels.Length != length)
                 throw new EndOfStreamException();
 
-            // Preserve physical size across redraws so ImagePanel keeps its zoom and pan.
+            // Account for thumbnail sampling when measuring the page in WPF.
             double resolution = (double)dpi / step;
             var image = BitmapSource.Create(width, height, resolution, resolution, PixelFormats.Bgr24, null, pixels, stride);
             image.Freeze();

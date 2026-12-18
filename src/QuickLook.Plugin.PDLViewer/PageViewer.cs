@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -19,7 +18,7 @@ public sealed class PageViewer : DockPanel, IDisposable
     private readonly ContextObject _context;
     private readonly List<BitmapSource> _pages;
     private readonly ListBox _thumbnails = new ListBox();
-    private readonly dynamic _panel;
+    private readonly PagePanel _panel = new PagePanel();
     private CancellationTokenSource _redraw;
     private int _requestedDpi;
     private bool _disposed;
@@ -43,20 +42,8 @@ public sealed class PageViewer : DockPanel, IDisposable
         _context = context;
         _pages = pages;
 
-        // Bind to QuickLook's bundled image control without redistributing its assembly.
-        const string assembly = "QuickLook.Plugin.ImageViewer";
-        var type = AppDomain.CurrentDomain.GetAssemblies()
-            .FirstOrDefault(a => a.GetName().Name == assembly)?.GetType(assembly + ".ImagePanel")
-            ?? throw new TypeLoadException(assembly);
-        _panel = Activator.CreateInstance(type);
-        _panel.ContextObject = context;
-        _panel.ZoomWithControlKey = true;
-        _panel.ShowZoomLevelInfo = false;
-        _panel.MetaIconVisibility = Visibility.Collapsed;
-        _panel.BackgroundVisibility = Visibility.Collapsed;
-        _panel.RenderMode = BitmapScalingMode.HighQuality;
-        _panel.ZoomChanged += new EventHandler(UpdateResolution);
-        _panel.ImageScrolled += new EventHandler<int>(Navigate);
+        _panel.ZoomChanged += UpdateResolution;
+        _panel.PageRequested += Navigate;
         NameScope.SetNameScope(this, new NameScope());
         RegisterName("pagePanel", _panel);
 
@@ -74,7 +61,7 @@ public sealed class PageViewer : DockPanel, IDisposable
         }
         _thumbnails.SelectionChanged += SelectPage;
         Children.Add(_thumbnails);
-        Children.Add((FrameworkElement)_panel);
+        Children.Add(_panel);
     }
 
     private void SelectPage(object sender, SelectionChangedEventArgs e)
@@ -85,50 +72,32 @@ public sealed class PageViewer : DockPanel, IDisposable
         _redraw?.Cancel();
         _redraw = null;
         _context.Title = $"{CurrentPage + 1} / {TotalPages}  {Path.GetFileName(_path)}";
-        _panel.Source = _pages[CurrentPage];
-        _panel.ZoomToFit = true;
-        _panel.MinZoomFactor = 0.001;
-        _panel.MaxZoomFactor = 1000d;
-        _panel.ResetZoom();
-        _panel.DoZoomToFit();
-        double fit = _panel.ZoomToFitFactor;
-        if (fit > 0)
-        {
-            _panel.MinZoomFactor = fit * 0.1;
-            _panel.MaxZoomFactor = fit * 5;
-        }
-        _panel.ScrollToTop();
-        UpdateResolution(this, EventArgs.Empty);
+        _panel.ShowPage(_pages[CurrentPage]);
     }
 
-    private void Navigate(object sender, int delta)
-    {
-        Point offset = _panel.GetScrollPosition();
-        Size extent = _panel.GetScrollSize();
-        if (delta < 0 && offset.Y >= extent.Height - 0.01)
-            CurrentPage++;
-        else if (delta > 0 && offset.Y <= 0.01)
-            CurrentPage--;
-    }
+    private void Navigate(int delta) => CurrentPage += delta;
 
-    private async void UpdateResolution(object sender, EventArgs e)
+    private async void UpdateResolution()
     {
         if (_disposed || CurrentPage < 0)
             return;
 
-        // ImagePanel debounces wheel events. Keep the current image visible until
-        // a sharper one is ready. WPF measures images in 96-DPI logical units.
-        BitmapSource source = _panel.Source;
+        // WPF measures images in 96-DPI logical units.
+        var source = _panel.Source;
         double zoom = _panel.ZoomFactor;
         double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
         double maxScale = Math.Min(32767 / Math.Max(source.Width, source.Height),
             Math.Sqrt(Raster.MaxPixels / (source.Width * source.Height)));
         // Leave room for GhostPDL to round page dimensions to whole pixels.
         int dpi = (int)Math.Min(Raster.MaxDpi, Math.Min(Math.Ceiling(96 * zoom * scale), 96 * maxScale * 0.99));
-        if (dpi <= source.DpiX || (_redraw != null && dpi == _requestedDpi))
+        if (_redraw != null && dpi == _requestedDpi)
             return;
 
         _redraw?.Cancel();
+        _redraw = null;
+        if (dpi <= source.DpiX)
+            return;
+
         using var pending = new CancellationTokenSource();
         _redraw = pending;
         _requestedDpi = dpi;
@@ -136,9 +105,11 @@ public sealed class PageViewer : DockPanel, IDisposable
         int page = CurrentPage + 1;
         try
         {
+            // Coalesce wheel and resize events before starting another renderer.
+            await Task.Delay(120, token);
             var frames = await Task.Run(() => Renderer.Render(_path, token, page, dpi), token);
             if (!token.IsCancellationRequested)
-                _panel.Source = frames[0];
+                _panel.Refine(frames[0]);
         }
         catch (Exception ex)
         {
@@ -159,8 +130,10 @@ public sealed class PageViewer : DockPanel, IDisposable
             return;
         _disposed = true;
         _redraw?.Cancel();
-        _panel.ZoomChanged -= new EventHandler(UpdateResolution);
-        _panel.ImageScrolled -= new EventHandler<int>(Navigate);
-        _panel.Dispose();
+        _panel.ZoomChanged -= UpdateResolution;
+        _panel.PageRequested -= Navigate;
+        _thumbnails.SelectionChanged -= SelectPage;
+        if (_panel.IsMouseCaptured)
+            _panel.ReleaseMouseCapture();
     }
 }

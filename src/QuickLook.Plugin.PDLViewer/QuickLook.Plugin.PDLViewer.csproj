@@ -9,7 +9,6 @@
 
   <ItemGroup>
     <PackageReference Include="QuickLook.Common" Version="4.6.0" ExcludeAssets="runtime" />
-    <Reference Include="Microsoft.CSharp" />
     <Compile Include="../PdlFormat.cs" />
     <Compile Include="../Raster.cs" />
     <None Update="*.config" CopyToOutputDirectory="PreserveNewest" />

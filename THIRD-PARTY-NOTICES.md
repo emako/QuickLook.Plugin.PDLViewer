@@ -13,4 +13,4 @@ Copyright © Artifex Software Inc. These components are available under the
 They are provided without warranty.
 
 [QuickLook](https://github.com/QL-Win/QuickLook) supplies QuickLook.Common
-and ImageViewer at runtime. They are not included in this package.
+at runtime. This assembly is excluded from the package.

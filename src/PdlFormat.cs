@@ -39,8 +39,7 @@ internal static class PdlDetector
             return header[0] == 'P' && header[1] == 'K' && header[2] == 3 && header[3] == 4
                 ? PdlFormat.Xps : PdlFormat.Unknown;
 
-        // DOS EPS can start with a binary preview header. PDF-based Illustrator
-        // files must fall through to QuickLook's built-in PDF viewer.
+        // DOS EPS can start with a binary preview header.
         if (header[0] == 0xc5 && header[1] == 0xd0 && header[2] == 0xd3 && header[3] == 0xc6)
             return PdlFormat.PostScript;
 

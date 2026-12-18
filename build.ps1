@@ -10,7 +10,7 @@ $staging = Join-Path $output ([IO.Path]::GetRandomFileName())
 $archive = [IO.Compression.ZipFile]::Open($staging, 'Create')
 try {
     # The display callback needs neither SkiaSharp nor the Office libraries.
-    # QuickLook supplies Common and the image viewer.
+    # QuickLook supplies QuickLook.Common.
     foreach ($entry in @(
         'QuickLook.Plugin.Metadata.config'
         'QuickLook.Plugin.PDLViewer.dll'
