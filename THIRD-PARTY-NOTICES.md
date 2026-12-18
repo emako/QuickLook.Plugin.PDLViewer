@@ -12,5 +12,5 @@ Copyright © Artifex Software Inc. These components are available under the
 [commercial license from Artifex](https://artifex.com/licensing).
 They are provided without warranty.
 
-[QuickLook](https://github.com/QL-Win/QuickLook) supplies QuickLook.Common,
-PDFViewer and ImageViewer at runtime. They are not included in this package.
+[QuickLook](https://github.com/QL-Win/QuickLook) supplies QuickLook.Common
+and ImageViewer at runtime. They are not included in this package.

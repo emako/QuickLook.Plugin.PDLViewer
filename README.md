@@ -7,15 +7,16 @@ described in [QuickLook issue #1978](https://github.com/QL-Win/QuickLook/issues/
 ## Installation and use
 
 Use QuickLook 4.6 (x64) on Windows with .NET Framework 4.8. Keep QuickLook's
-bundled PDFViewer and ImageViewer plugins enabled. The plugin package includes
+bundled ImageViewer plugin enabled. The plugin package includes
 the rendering engine, so you don't need to install Ghostscript separately.
 
 1. Start QuickLook, select `QuickLook.Plugin.PDLViewer.qlplugin` in File Explorer, and press **Space**.
 2. Click **Install**, then quit and restart QuickLook.
 3. Select a legacy `.ai` file, an `.eps` file, or another supported file and press **Space** to preview it.
 
-Hold **Ctrl** and scroll the mouse wheel to zoom. For multipage documents,
-click a thumbnail to switch pages.
+Hold **Ctrl** and scroll the mouse wheel to zoom. Drag the page to pan and
+double-click to fit the window. For multipage documents, click a thumbnail
+or scroll past the top or bottom of a page to change pages.
 
 ## Supported formats
 
@@ -38,13 +39,20 @@ QuickLook cannot preview Illustrator files that contain only private editing dat
 The plugin reads a short header before claiming a file. A separate x64 process
 uses [Ghostscript.NET](https://github.com/ArtifexSoftware/Ghostscript.NET) and
 the bundled [GhostPDL library](https://www.nuget.org/packages/Ghostscript.NativeAssets/10.8.2)
-to produce a temporary PDF. It runs with `-dSAFER` and `-dEPSCrop`. For artwork
+to render pages directly with the display device. It runs with `-dSAFER` and `-dEPSCrop`. For artwork
 with a bounding box but no EPSF declaration, the renderer adds the declaration
 to a temporary copy. The original file stays unchanged.
 
-QuickLook's PDF viewer displays the result from memory. The plugin removes the
-temporary directory after conversion and stops an active renderer when the preview
-closes or switches files. Conversion is limited to 30 seconds and 128 MiB of PDF output.
+The display callback sends BGR pixels over a pipe to WPF. QuickLook's ImageViewer
+displays the resulting bitmaps without a PDF or image file on disk. The first pass
+renders the document at 72 DPI. After 32 MiB of previews the renderer sends
+thumbnails for subsequent pages. When you switch pages or zoom in, the plugin
+requests a sharper rendering of the selected page from the original document
+as needed, up to 480 DPI and 25,165,824 pixels per page.
+
+Each render request is limited to 30 seconds, 2,048 pages and 128 MiB of pixel
+data. Closing the preview or switching files cancels the active renderer and
+removes its temporary working directory.
 
 ## Build and test
 
@@ -62,7 +70,7 @@ For a quick manual check, preview [Triangle.ai](tests/Samples/Triangle.ai) and
 cropped page and a two-page document with red and green rectangles.
 
 Run the integration tests with 64-bit Windows PowerShell and the directory
-containing `QuickLook.Common.dll` and the bundled plugins.
+containing `QuickLook.Common.dll` and the bundled ImageViewer plugin.
 
 ```powershell
 powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\tests\Smoke.ps1 -QuickLookPath ..\QuickLook\Build\Debug

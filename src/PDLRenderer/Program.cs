@@ -1,5 +1,5 @@
 using Ghostscript.NET;
-using Ghostscript.NET.Processor;
+using Ghostscript.NET.Interpreter;
 using QuickLook.Plugin.PDLViewer;
 using System;
 using System.Collections.Generic;
@@ -13,10 +13,11 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
-        if (args.Length != 1 || File.Exists("preview.pdf"))
+        if (args.Length != 3 || !int.TryParse(args[1], out int page) || page is < 0 or > Raster.MaxPages ||
+            !int.TryParse(args[2], out int dpi) || dpi is < 1 or > Raster.MaxDpi)
             return 1;
 
-        // Also bound execution if QuickLook itself exits during conversion.
+        // Also bound execution if QuickLook itself exits during rendering.
         using var watchdog = new Timer(_ => Environment.Exit(3), null, 35000, Timeout.Infinite);
         try
         {
@@ -28,8 +29,14 @@ internal static class Program
             var options = new List<string>
             {
                 "gpdl", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dQUIET",
-                "-sDEVICE=pdfwrite", "-sOutputFile=preview.pdf", "-dAutoRotatePages=/None", "-dEPSCrop"
+                "-sDEVICE=display", $"-dDisplayFormat={Display.Format}", $"-r{dpi}", "-dEPSCrop",
+                "-dTextAlphaBits=4", "-dGraphicsAlphaBits=4"
             };
+            if (page != 0)
+            {
+                options.Add($"-dFirstPage={page}");
+                options.Add($"-dLastPage={page}");
+            }
 
             // Leave language selection to PJL for printer jobs.
             if (format == PdlFormat.PostScript)
@@ -44,10 +51,16 @@ internal static class Program
             options.Add(input);
 
             var version = new GhostscriptVersionInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "gpdldll64.dll"));
-            using var processor = new GhostscriptProcessor(version, false);
+            using var output = new BinaryWriter(new BufferedStream(Console.OpenStandardOutput(), 65536));
+            using var interpreter = new GhostscriptInterpreter(version, false);
+            var display = new Display(interpreter.GhostscriptLibrary, output, page == 0);
             var diagnostics = new Diagnostics();
-            processor.Process(options.ToArray(), diagnostics);
-            return diagnostics.Failed ? 2 : 0;
+            interpreter.Setup(diagnostics, display);
+            interpreter.InitArgs(options.ToArray());
+            if (diagnostics.Failed || display.Failed || display.Count == 0)
+                return 2;
+            output.Write(0); // End of complete document.
+            return 0;
         }
         catch (Exception e)
         {
@@ -80,8 +93,7 @@ internal static class Program
         return copy;
     }
 
-    // GhostPDL can return success and write an empty page after a PostScript
-    // interpreter failure. Check its diagnostics before accepting that PDF.
+    // Some PostScript errors produce an empty page with a successful exit.
     private sealed class Diagnostics : GhostscriptStdIO
     {
         public Diagnostics() : base(true, true, true) { }

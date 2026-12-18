@@ -13,9 +13,7 @@ $app.Resources['SegoeMDL2'] = [Windows.Media.FontFamily]::new('Segoe MDL2 Assets
 
 $ql = (Resolve-Path -LiteralPath $QuickLookPath).Path
 [void][Reflection.Assembly]::LoadFrom("$ql\QuickLook.Common.dll")
-foreach ($name in 'ImageViewer', 'PDFViewer') {
-    [void][Reflection.Assembly]::LoadFrom("$ql\QuickLook.Plugin\QuickLook.Plugin.$name\QuickLook.Plugin.$name.dll")
-}
+[void][Reflection.Assembly]::LoadFrom("$ql\QuickLook.Plugin\QuickLook.Plugin.ImageViewer\QuickLook.Plugin.ImageViewer.dll")
 [void][Reflection.Assembly]::LoadFrom((Resolve-Path "$PluginPath\QuickLook.Plugin.PDLViewer.dll").Path)
 
 $plugin = [QuickLook.Plugin.PDLViewer.Plugin]::new()
@@ -25,8 +23,9 @@ $context.add_PropertyChanged({
     param($sender, $eventArgs)
     if ($eventArgs.PropertyName -eq 'ViewerContent' -and $sender.ViewerContent) {
         $view = $sender.ViewerContent
-        $view.Measure($sender.PreferredSize)
-        $view.Arrange([Windows.Rect]::new($sender.PreferredSize))
+        $viewport = [Windows.Size]::new(480, 360)
+        $view.Measure($viewport)
+        $view.Arrange([Windows.Rect]::new($viewport))
         $view.UpdateLayout()
     }
 })
@@ -60,6 +59,16 @@ function Get-PreviewPixel([double]$X, [double]$Y) {
     return [Windows.Media.Color]::FromRgb($pixel[2], $pixel[1], $pixel[0])
 }
 
+function Wait-ForResolution([int]$Width) {
+    $panel = $context.ViewerContent.FindName('pagePanel')
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($panel.Source.PixelWidth -lt $Width) {
+        if ($timer.Elapsed.TotalSeconds -gt 8) { throw "Expected at least ${Width}px, got $($panel.Source.PixelWidth)px at zoom $($panel.ZoomFactor)" }
+        [Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 10
+    }
+}
+
 $previousTemp = $env:TEMP
 $folder = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("PDLTest-" + [guid]::NewGuid()))
 try {
@@ -76,17 +85,23 @@ try {
     }
 
     Open-TestPreview "$PSScriptRoot\Samples\Triangle.ai"
-    $size = $context.ViewerContent.PdfDocumentWrapper.PdfDocument.PageSizes[0]
-    if ($size.Width -ne 180 -or $size.Height -ne 120) { throw "Incorrect artboard bounds $size" }
+    $size = $context.ViewerContent.FindName('pagePanel').Source
+    if ($size.Width -ne 240 -or $size.Height -ne 160) { throw "Incorrect artboard bounds $size" }
     $center = Get-PreviewPixel 0.5 0.5
     if ($center.B -le $center.R -or (Get-PreviewPixel 0.05 0.05).R -lt 245) { throw 'Incorrect AI rendering' }
+
+    $panel = $context.ViewerContent.FindName('pagePanel')
+    Wait-ForResolution 480
+    $panel.Zoom(5.0)
+    Wait-ForResolution 1200
+    if ([Math]::Abs($panel.Source.Width - 240) -gt 1) { throw 'Zoom changed the logical artboard size' }
 
     $artwork = [IO.File]::ReadAllText("$PSScriptRoot\Samples\Triangle.ai")
     $legacy = $artwork.Replace(' EPSF-3.0', '')
     [IO.File]::WriteAllText("$folder\legacy.ai", $legacy)
     Open-TestPreview "$folder\legacy.ai"
-    $size = $context.ViewerContent.PdfDocumentWrapper.PdfDocument.PageSizes[0]
-    if ($size.Width -ne 180 -or $size.Height -ne 120) { throw 'Lost the artboard without EPSF' }
+    $size = $context.ViewerContent.FindName('pagePanel').Source
+    if ($size.Width -ne 240 -or $size.Height -ne 160) { throw 'Lost the artboard without EPSF' }
     if ([IO.File]::ReadAllText("$folder\legacy.ai") -cne $legacy) { throw 'Source was modified' }
 
     # A DOS EPS header gives the offset and length of the PostScript section.
@@ -104,7 +119,21 @@ try {
     Open-TestPreview $pages 2
     if ((Get-PreviewPixel 0.5 0.5).G -gt 30) { throw 'Missing red first page' }
     $context.ViewerContent.CurrentPage = 1
+    $context.ViewerContent.CurrentPage = 0
+    $context.ViewerContent.CurrentPage = 1
+    Wait-ForResolution 240
     if ((Get-PreviewPixel 0.5 0.5).R -gt 30 -or !$context.Title.StartsWith('2 / 2')) { throw 'Paging failed' }
+
+    # Exceed the full-page preview cache. The final page must refine from its thumbnail.
+    [IO.File]::WriteAllText("$folder\many.ps", @'
+%!PS
+<< /PageSize [612 792] >> setpagedevice
+1 1 31 { 31 div 0 0 setrgbcolor 0 0 612 792 rectfill showpage } for
+'@)
+    Open-TestPreview "$folder\many.ps" 31
+    $context.ViewerContent.CurrentPage = 30
+    Wait-ForResolution 240
+    if ((Get-PreviewPixel 0.5 0.5).R -lt 250) { throw 'Wrong page after thumbnail refinement' }
 
     $escape = [char]27
     [IO.File]::WriteAllText("$folder\job.pdl", "${escape}E${escape}&l0OHello`f${escape}E")
@@ -117,9 +146,13 @@ try {
     $plugin.View("$folder\slow.ps", $context)
     Start-Sleep -Milliseconds 350
     Open-TestPreview "$PSScriptRoot\Samples\Triangle.ai"
+    Wait-ForResolution 480
     if (!$context.Title.EndsWith('Triangle.ai')) { throw 'A cancelled preview replaced the current title' }
-    if (Get-ChildItem -LiteralPath $folder -Filter 'QuickLook.PDL-*') { throw 'Leaked a conversion directory' }
-    Write-Output 'Passed detection, AI bounds and pixels, paging, printer job, error and cancellation tests.'
+    if (Get-ChildItem -LiteralPath $folder -Filter 'QuickLook.PDL-*') { throw 'Leaked a render directory' }
+    if ([AppDomain]::CurrentDomain.GetAssemblies().GetName().Name -contains 'QuickLook.Plugin.PDFViewer') {
+        throw 'Unexpected dependency on PDFViewer'
+    }
+    Write-Output 'Passed detection, direct rendering, zoom, AI bounds and pixels, paging, printer job, error and cancellation tests.'
 }
 finally {
     $plugin.Cleanup()

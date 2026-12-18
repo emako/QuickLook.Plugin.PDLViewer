@@ -9,8 +9,8 @@ $package = Join-Path $PSScriptRoot 'QuickLook.Plugin.PDLViewer.qlplugin'
 $staging = Join-Path $output ([IO.Path]::GetRandomFileName())
 $archive = [IO.Compression.ZipFile]::Open($staging, 'Create')
 try {
-    # GhostscriptProcessor needs neither SkiaSharp's rasterizer nor the
-    # Office libraries. QuickLook supplies Common and the PDF viewer.
+    # The display callback needs neither SkiaSharp nor the Office libraries.
+    # QuickLook supplies Common and the image viewer.
     foreach ($entry in @(
         'QuickLook.Plugin.Metadata.config'
         'QuickLook.Plugin.PDLViewer.dll'
